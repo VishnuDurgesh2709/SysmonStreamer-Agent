@@ -66,14 +66,40 @@ Why this one for a company deliverable:
 - Free for public repos, cheap for private
 - Has a code-signing step ready to enable
 
-**Sysmon binaries and certificates never belong in git.** Supply them as
-repository secrets (base64) or from an internal artifact store. The workflow
-reads them from secrets and fails loudly if a required track is missing.
+**Sysmon binaries and certificates never belong in git.** Certificates are
+tiny and go in as base64 repository secrets. Sysmon binaries are not: this
+was tested against a real repo, and `gh secret set` rejects a base64-encoded
+Sysmon64.exe outright with `HTTP 422: Value is too large` -- GitHub Actions
+secrets cap out around 48KB, and Sysmon64.exe alone is 3+ MB. No track's
+binary fits as a secret, full stop.
+
+Instead, Sysmon binaries go on a **draft release** used purely as private
+asset storage (draft releases require repo auth to download, so the binaries
+aren't publicly exposed even on a public repo -- unlike a normal published
+release):
 
 ```bash
-base64 -w0 sysmon/12/Sysmon64.exe > sysmon12.b64   # paste as SYSMON_12_B64
-base64 -w0 certs/ca.crt            > ca.b64        # paste as CA_CRT_B64
+# one-time setup, from a machine with the binaries staged locally
+gh release create sysmon-bin-store --draft \
+  --title "Sysmon binary store (internal, not a software release)" \
+  --notes "Assets the build workflow downloads at build time. Not a real release." \
+  sysmon/12/Sysmon64.exe#Sysmon64-track12.exe \
+  sysmon/14/Sysmon64.exe#Sysmon64-track14.exe \
+  sysmon/15/Sysmon64.exe#Sysmon64-track15.exe
+
+# certificate -- small enough for a real secret
+base64 -w0 certs/ca.crt > ca.b64   # paste as CA_CRT_B64
 ```
+
+The tag `sysmon-bin-store` is the default the workflow looks for; override it
+with the `SYSMON_BINARIES_TAG` repository variable if you want a different
+name. Use a tag that does **not** match `v*` -- that pattern triggers the
+build workflow itself via its `push: tags:` trigger.
+
+If you have a real internal artifact store already, swap the "Stage Sysmon
+binaries" step for a pull from that instead -- the release-asset approach
+here is a reasonable default for a repo with no other infrastructure, not a
+requirement.
 
 Then: Actions → Build agent → Run workflow.
 

@@ -46,31 +46,38 @@ jobs:
           pip install -r build/requirements-build.txt
           pip list
 
-      # --- Materialise secrets ------------------------------------------
-      # Sysmon binaries and certificates are never committed. Supply them as
-      # base64 repository secrets, or swap this step for a pull from your
-      # internal artifact store.
-      - name: Stage Sysmon binaries from secrets
+      # --- Materialise the Sysmon binaries --------------------------------
+      # Sysmon binaries are never committed (Sysinternals licensing) and are
+      # too large for a GitHub Actions secret (~48KB cap; Sysmon64.exe alone
+      # is 3+ MB) -- tested directly against this repo, `gh secret set`
+      # rejects it with "Value is too large" for every track. Instead they're
+      # assets on a draft release, which supports files up to 2GB and -- being
+      # a draft -- requires repo auth to download, so it's not publicly
+      # exposed even on a public repo. See build/README.md for how to
+      # populate SYSMON_BINARIES_TAG. Swap this step for a pull from your own
+      # internal artifact store if you have one.
+      - name: Stage Sysmon binaries from the binary-store release
         shell: pwsh
         env:
-          SYSMON_12_B64: ${{ secrets.SYSMON_12_B64 }}
-          SYSMON_14_B64: ${{ secrets.SYSMON_14_B64 }}
-          SYSMON_15_B64: ${{ secrets.SYSMON_15_B64 }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tracks = @{ "12" = $env:SYSMON_12_B64
-                       "14" = $env:SYSMON_14_B64
-                       "15" = $env:SYSMON_15_B64 }
+          $tag = "${{ vars.SYSMON_BINARIES_TAG }}"
+          if (-not $tag) { $tag = "sysmon-bin-store" }
           $staged = @()
-          foreach ($t in $tracks.Keys) {
-            if ($tracks[$t]) {
-              New-Item -ItemType Directory -Force -Path "sysmon\$t" | Out-Null
-              [IO.File]::WriteAllBytes("sysmon\$t\Sysmon64.exe",
-                                       [Convert]::FromBase64String($tracks[$t]))
+          foreach ($t in @("12", "14", "15")) {
+            $asset = "Sysmon64-track$t.exe"
+            New-Item -ItemType Directory -Force -Path "sysmon\$t" | Out-Null
+            gh release download $tag --repo "${{ github.repository }}" `
+              --pattern $asset --dir "sysmon\$t" --clobber 2>$null
+            if (Test-Path "sysmon\$t\$asset") {
+              Move-Item "sysmon\$t\$asset" "sysmon\$t\Sysmon64.exe" -Force
               $staged += $t
+            } else {
+              Remove-Item "sysmon\$t" -Recurse -Force -EA SilentlyContinue
             }
           }
           if ($staged.Count -eq 0) {
-            Write-Error "No Sysmon binaries staged. Set SYSMON_12_B64 / SYSMON_14_B64 / SYSMON_15_B64. Endpoints cannot fetch these at runtime behind INetSim."
+            Write-Error "No Sysmon binaries found in release '$tag'. Upload assets named Sysmon64-track<N>.exe there (see build/README.md). Endpoints cannot fetch these at runtime behind INetSim."
             exit 1
           }
           Write-Host "Staged Sysmon tracks: $($staged -join ', ')"
