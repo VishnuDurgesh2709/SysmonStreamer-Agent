@@ -1,0 +1,27 @@
+# Convenience wrapper. Pick the service matching your host OS.
+#
+#   Linux host:    docker compose run --rm build-wine
+#   Windows host:  docker compose run --rm build-windows
+#                  (Docker Desktop must be in Windows container mode)
+#
+# Output lands in ../dist on the host.
+
+services:
+  build-wine:
+    build:
+      context: ..
+      dockerfile: build/Dockerfile.wine
+    # tobix/pywine:3.8 only ships an amd64 image. Pinning this means the
+    # route also works (under QEMU emulation) on arm64 Docker hosts, e.g.
+    # Apple Silicon Macs -- otherwise `docker compose build` picks the host
+    # arch and fails with "no match for platform in manifest".
+    platform: linux/amd64
+    volumes:
+      - ../dist:/out
+
+  build-windows:
+    build:
+      context: ..
+      dockerfile: build/Dockerfile.windows
+    volumes:
+      - ../dist:C:/out

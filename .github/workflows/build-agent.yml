@@ -1,0 +1,195 @@
+name: Build agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      python_version:
+        description: "Python version. Use 3.8 if Windows 7 must be supported."
+        required: true
+        default: "3.8"
+        type: choice
+        options: ["3.8", "3.11", "3.12"]
+      sign:
+        description: "Authenticode-sign the exe (requires signing secrets)"
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ github.event.inputs.python_version || '3.8' }}
+          architecture: x64
+
+      - name: Warn if the chosen Python drops Windows 7
+        shell: pwsh
+        run: |
+          $v = "${{ github.event.inputs.python_version || '3.8' }}"
+          if ($v -ne "3.8") {
+            Write-Warning "Building on Python $v. Python 3.8 is the last release supporting Windows 7 -- this binary will NOT run there."
+          } else {
+            Write-Host "Python 3.8: the exe will run on Windows 7 SP1 through Windows 11."
+          }
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r build/requirements-build.txt
+          pip list
+
+      # --- Materialise secrets ------------------------------------------
+      # Sysmon binaries and certificates are never committed. Supply them as
+      # base64 repository secrets, or swap this step for a pull from your
+      # internal artifact store.
+      - name: Stage Sysmon binaries from secrets
+        shell: pwsh
+        env:
+          SYSMON_12_B64: ${{ secrets.SYSMON_12_B64 }}
+          SYSMON_14_B64: ${{ secrets.SYSMON_14_B64 }}
+          SYSMON_15_B64: ${{ secrets.SYSMON_15_B64 }}
+        run: |
+          $tracks = @{ "12" = $env:SYSMON_12_B64
+                       "14" = $env:SYSMON_14_B64
+                       "15" = $env:SYSMON_15_B64 }
+          $staged = @()
+          foreach ($t in $tracks.Keys) {
+            if ($tracks[$t]) {
+              New-Item -ItemType Directory -Force -Path "sysmon\$t" | Out-Null
+              [IO.File]::WriteAllBytes("sysmon\$t\Sysmon64.exe",
+                                       [Convert]::FromBase64String($tracks[$t]))
+              $staged += $t
+            }
+          }
+          if ($staged.Count -eq 0) {
+            Write-Error "No Sysmon binaries staged. Set SYSMON_12_B64 / SYSMON_14_B64 / SYSMON_15_B64. Endpoints cannot fetch these at runtime behind INetSim."
+            exit 1
+          }
+          Write-Host "Staged Sysmon tracks: $($staged -join ', ')"
+
+      - name: Verify Sysmon binaries are Microsoft-signed
+        shell: pwsh
+        run: |
+          $bad = $false
+          Get-ChildItem -Path sysmon -Recurse -Filter Sysmon*.exe | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_.FullName
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+            Write-Host "$($_.FullName)"
+            Write-Host "   status : $($sig.Status)"
+            Write-Host "   signer : $($sig.SignerCertificate.Subject)"
+            Write-Host "   sha256 : $hash"
+            if ($sig.Status -ne "Valid") { Write-Error "  -> signature not Valid"; $bad = $true }
+            elseif ($sig.SignerCertificate.Subject -notmatch "Microsoft") {
+              Write-Error "  -> not signed by Microsoft"; $bad = $true
+            }
+          }
+          if ($bad) { exit 1 }
+
+      - name: Stage certificates from secrets
+        shell: pwsh
+        env:
+          CA_CRT_B64: ${{ secrets.CA_CRT_B64 }}
+          CLIENT_CRT_B64: ${{ secrets.CLIENT_CRT_B64 }}
+          CLIENT_KEY_B64: ${{ secrets.CLIENT_KEY_B64 }}
+        run: |
+          New-Item -ItemType Directory -Force -Path certs | Out-Null
+          if ($env:CA_CRT_B64) {
+            [IO.File]::WriteAllBytes("certs\ca.crt", [Convert]::FromBase64String($env:CA_CRT_B64))
+            Write-Host "CA certificate staged."
+          } else {
+            Write-Warning "No CA_CRT_B64 secret. The agent will NOT verify the collector's identity."
+          }
+          if ($env:CLIENT_CRT_B64 -and $env:CLIENT_KEY_B64) {
+            [IO.File]::WriteAllBytes("certs\client.crt", [Convert]::FromBase64String($env:CLIENT_CRT_B64))
+            [IO.File]::WriteAllBytes("certs\client.key", [Convert]::FromBase64String($env:CLIENT_KEY_B64))
+            Write-Host "Client certificate staged (mutual TLS)."
+          }
+
+      - name: Set collector address
+        shell: pwsh
+        env:
+          COLLECTOR_HOST: ${{ vars.COLLECTOR_HOST }}
+          COLLECTOR_PORT: ${{ vars.COLLECTOR_PORT }}
+        run: |
+          if ($env:COLLECTOR_HOST) {
+            $cfg = Get-Content config\agent.json -Raw | ConvertFrom-Json
+            $cfg.server_host = $env:COLLECTOR_HOST
+            if ($env:COLLECTOR_PORT) { $cfg.server_port = [int]$env:COLLECTOR_PORT }
+            $cfg | ConvertTo-Json -Depth 10 | Set-Content config\agent.json -Encoding UTF8
+            Write-Host "Default collector set to $($cfg.server_host):$($cfg.server_port)"
+          } else {
+            Write-Host "COLLECTOR_HOST variable not set; keeping the value in config\agent.json."
+          }
+
+      - name: Build
+        run: .\build.bat
+        shell: cmd
+
+      - name: Verify the exe (PE32+ x86-64, UAC manifest, bundled resources, pywin32 DLLs)
+        run: python build\verify_build.py dist\SysmonStreamer.exe
+        shell: cmd
+
+      # --- Optional Authenticode signing ---------------------------------
+      - name: Sign the executable
+        if: ${{ github.event.inputs.sign == 'true' || startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
+        env:
+          SIGNING_CERT_B64: ${{ secrets.SIGNING_CERT_B64 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          if (-not $env:SIGNING_CERT_B64) {
+            Write-Warning "Signing requested but SIGNING_CERT_B64 is not set. Shipping UNSIGNED -- SmartScreen will warn users and AV may quarantine it."
+            exit 0
+          }
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx",
+                                   [Convert]::FromBase64String($env:SIGNING_CERT_B64))
+          $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+                Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          & $st.FullName sign /f "$env:RUNNER_TEMP\cert.pfx" /p $env:SIGNING_CERT_PASSWORD `
+              /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
+              dist\SysmonStreamer.exe
+          if ($LASTEXITCODE -ne 0) { Write-Error "Signing failed."; exit 1 }
+          Remove-Item "$env:RUNNER_TEMP\cert.pfx" -Force
+          Get-AuthenticodeSignature dist\SysmonStreamer.exe | Format-List Status, SignerCertificate
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          # 'plan' exercises OS detection, policy lookup, config selection and
+          # the capability probe without installing anything.
+          $out = & dist\SysmonStreamer.exe plan 2>&1 | Out-String
+          Write-Host $out
+          if ($out -notmatch "Sysmon track") { Write-Error "plan produced no track decision"; exit 1 }
+
+      - name: Extend build manifest with commit/signing info
+        shell: pwsh
+        run: |
+          # build.bat already ran build/verify_build.py, which wrote
+          # dist\build-manifest.json with the PE/UAC/resource/pywin32 checks.
+          # Extend that file rather than recomputing it, so there is exactly
+          # one source of truth for "did this exe pass verification".
+          $exe = Get-Item dist\SysmonStreamer.exe
+          $sig = Get-AuthenticodeSignature $exe.FullName
+          $manifest = Get-Content dist\build-manifest.json -Raw | ConvertFrom-Json
+          $manifest | Add-Member -NotePropertyName commit -NotePropertyValue "${{ github.sha }}" -Force
+          $manifest | Add-Member -NotePropertyName ref    -NotePropertyValue "${{ github.ref }}" -Force
+          $manifest | Add-Member -NotePropertyName signed -NotePropertyValue ($sig.Status -eq "Valid") -Force
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content dist\build-manifest.json
+          Get-Content dist\build-manifest.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SysmonStreamer-Deploy
+          path: |
+            SysmonStreamer-Deploy.zip
+            dist/build-manifest.json
+          if-no-files-found: error
+          retention-days: 90

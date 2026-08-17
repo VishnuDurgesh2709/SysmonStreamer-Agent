@@ -1,0 +1,16 @@
+# Sysmon binaries and certificates are never committed -- staged locally or
+# injected from CI secrets. See sysmon/README.txt and certs/README.txt.
+sysmon/*/
+!sysmon/README.txt
+certs/*
+!certs/README.txt
+
+# Build output
+dist/
+build_stage/
+deploy/
+build/SysmonStreamer/
+SysmonStreamer-Deploy.zip
+SysmonStreamer.spec
+*.pyc
+__pycache__/

@@ -1,0 +1,21 @@
+{
+  "_note": "server_host is the default shown at the setup prompt; the operator can override it per host. --server or --no-prompt skips the prompt entirely.",
+  "server_host": "10.0.0.10",
+  "server_port": 9514,
+  "tls": true,
+  "ca_cert": "ca.crt",
+  "client_cert": "",
+  "client_key": "",
+  "verify_hostname": true,
+  "poll_interval": 3.0,
+  "batch_size": 200,
+  "heartbeat_interval": 60,
+  "spool_max_mb": 256,
+  "backfill_on_first_run": false,
+  "sysmon_config": "",
+  "sysmon_repo_url": "",
+  "sysmon_track_override": "",
+  "sysmon_sha256": {},
+  "verify_signature": true,
+  "fail_on_degraded_config": false
+}

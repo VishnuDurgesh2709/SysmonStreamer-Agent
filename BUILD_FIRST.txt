@@ -1,0 +1,87 @@
+=============================================================================
+ SysmonStreamer -- AGENT  (Windows build machine)
+=============================================================================
+
+ This is the ENDPOINT half. The other half is SysmonStreamer-Collector.zip,
+ which runs on your admin VM.
+
+ SET UP THE COLLECTOR FIRST -- it generates the ca.crt this build needs.
+
+ This zip contains SOURCE, not a finished .exe. PyInstaller cannot
+ cross-compile, so the binary has to be built on Windows. Takes ~1 minute.
+
+-----------------------------------------------------------------------------
+ 1. INSTALL PYTHON
+-----------------------------------------------------------------------------
+     Use PYTHON 3.8 (64-bit) if Windows 7 is a target.
+       Python 3.8 is the LAST release supporting Windows 7. The 3.9 installer
+       refuses to run there and 3.9+ binaries will not launch.
+
+       One exe built on 3.8 runs on Windows 7 SP1 through Windows 11 and
+       Server 2008 R2 through 2025. You do NOT need two builds.
+
+     No Windows 7 in scope? Any current Python 3 is fine.
+
+-----------------------------------------------------------------------------
+ 2. STAGE THE SYSMON BINARIES        (see sysmon\README.txt)
+-----------------------------------------------------------------------------
+     sysmon\12\Sysmon64.exe    Windows 7 / Server 2008 R2      <- v12.02
+     sysmon\14\Sysmon64.exe    Windows 8/8.1/2012R2, Win10 pre-1809, Server 2016
+     sysmon\15\Sysmon64.exe    Windows 10 1809+, Windows 11, Server 2019+
+
+     Not shipped here: Sysinternals licensing restricts redistribution.
+     Do NOT rely on runtime download in a lab behind INetSim -- the simulator
+     intercepts the request and answers with a dummy payload.
+
+-----------------------------------------------------------------------------
+ 3. STAGE THE CA CERTIFICATE         (see certs\README.txt)
+-----------------------------------------------------------------------------
+     Copy from the collector package:
+       certs\ca.crt        required
+       certs\client.crt    optional, mutual TLS
+       certs\client.key    optional, mutual TLS
+
+     NEVER copy ca.key here. Everything in certs\ is baked into the .exe.
+
+-----------------------------------------------------------------------------
+ 4. SET THE DEFAULT COLLECTOR ADDRESS
+-----------------------------------------------------------------------------
+     notepad config\agent.json      ->  "server_host"
+
+     This is only the default shown at the install prompt; the operator can
+     override it per host, and --server / --no-prompt skip the prompt.
+
+-----------------------------------------------------------------------------
+ 5. BUILD
+-----------------------------------------------------------------------------
+     build.bat
+
+     Produces:  SysmonStreamer-Deploy.zip
+                (SysmonStreamer.exe + Install.bat + Uninstall.bat)
+
+-----------------------------------------------------------------------------
+ 6. DEPLOY TO ENDPOINTS
+-----------------------------------------------------------------------------
+     Unzip SysmonStreamer-Deploy.zip, double-click Install.bat.
+
+     Dry run first, installs nothing:   SysmonStreamer.exe plan
+     Unattended:  SysmonStreamer.exe deploy --server 10.0.0.10:9514
+
+-----------------------------------------------------------------------------
+ THINGS THAT WILL BITE
+-----------------------------------------------------------------------------
+  * Win7 needs SP1 + KB4474419 (SHA-2 code signing) or Sysmon's driver will
+    not load. The agent warns about missing SP1 but cannot see the KB.
+
+  * On Windows 7 the agent runs Sysmon 12.02, which cannot produce EID 25
+    (ProcessTampering) or EID 26 (FileDeleteDetected). Keep those features'
+    slots in feature_order populated with NaN rather than removing the
+    columns -- removing them shifts every later feature by two positions.
+
+  * The bundled configs log everything, unfiltered. Correct for a detonation
+    VM, far too noisy for a production fleet.
+
+ Building via Docker or CI instead? See build\README.md -- it covers
+ GitHub Actions, Windows containers, Wine, and code signing.
+
+ Full detail in README.md.

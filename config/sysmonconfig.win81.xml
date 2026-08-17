@@ -1,0 +1,32 @@
+<!--
+  AISH Sysmon config  |  TARGET: Windows 8 / 8.1 / Server 2012 R2 / Win10 pre-1809
+  Sysmon track 13-14. schemaversion 4.81 (Sysmon 13.30+).
+
+  FULL model coverage: all 18 EIDs the feature_order references are collectable
+  except 23, which is disabled on purpose (see below). EID 26 supplies the
+  delete signal instead.
+
+  EID 23 FileDelete archives a copy of every deleted file. A ransomware
+  detonation deletes en masse and will fill the disk. Enable only if you
+  specifically want F_frac_e23 and have headroom:  <FileDelete onmatch="exclude"/>
+-->
+<Sysmon schemaversion="4.81">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <EventFiltering>
+    <ProcessCreate onmatch="exclude"/>          <!-- 1  -->
+    <FileCreateTime onmatch="exclude"/>         <!-- 2  -->
+    <NetworkConnect onmatch="exclude"/>         <!-- 3  -->
+    <ProcessTerminate onmatch="exclude"/>       <!-- 5  -->
+    <ImageLoad onmatch="exclude"/>              <!-- 7  -->
+    <CreateRemoteThread onmatch="exclude"/>     <!-- 8  -->
+    <RawAccessRead onmatch="exclude"/>          <!-- 9  -->
+    <ProcessAccess onmatch="exclude"/>          <!-- 10 -->
+    <FileCreate onmatch="exclude"/>             <!-- 11 -->
+    <RegistryEvent onmatch="exclude"/>          <!-- 12/13/14 -->
+    <FileCreateStreamHash onmatch="exclude"/>   <!-- 15 -->
+    <PipeEvent onmatch="exclude"/>              <!-- 17/18 -->
+    <DnsQuery onmatch="exclude"/>               <!-- 22 -->
+    <ProcessTampering onmatch="exclude"/>       <!-- 25 : F_frac_e25 -->
+    <FileDeleteDetected onmatch="exclude"/>     <!-- 26 : F_file_n_delete -->
+  </EventFiltering>
+</Sysmon>

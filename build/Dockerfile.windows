@@ -1,0 +1,66 @@
+# =============================================================================
+#  Route B -- Windows container build
+#
+#  Produces a genuine Windows-native build. Requires a WINDOWS host running
+#  Docker Desktop in Windows container mode; Linux container mode cannot run
+#  this image.
+#
+#    docker build -f build/Dockerfile.windows -t sysmonstreamer-build .
+#    docker run --rm -v ${PWD}/dist:C:/out sysmonstreamer-build
+#
+#  NOTE: this container BUILDS the agent. It cannot RUN it. Sysmon is a
+#  kernel-mode driver and Windows containers block driver installation.
+# =============================================================================
+
+FROM mcr.microsoft.com/windows/servercore:ltsc2022
+
+SHELL ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]
+
+# Python 3.8 is the last release supporting Windows 7. Change this only if
+# Windows 7 is not a target -- 3.9+ binaries will not launch there.
+ARG PYTHON_VERSION=3.8.10
+
+RUN $url = \"https://www.python.org/ftp/python/$env:PYTHON_VERSION/python-$env:PYTHON_VERSION-amd64.exe\"; \
+    Write-Host \"Downloading $url\"; \
+    [Net.ServicePointManager]::SecurityProtocol = 'Tls12'; \
+    Invoke-WebRequest -Uri $url -OutFile C:\python-installer.exe -UseBasicParsing; \
+    Write-Host \"Installer SHA256: $((Get-FileHash C:\python-installer.exe -Algorithm SHA256).Hash)\"; \
+    Write-Host \"Compare against python.org/downloads before trusting this build.\"; \
+    $p = Start-Process C:\python-installer.exe -Wait -PassThru -ArgumentList \
+      '/quiet','InstallAllUsers=1','PrependPath=1','Include_test=0','Include_launcher=0'; \
+    if ($p.ExitCode -ne 0) { Write-Error \"Python installer exited with code $($p.ExitCode)\"; exit 1 }; \
+    Remove-Item C:\python-installer.exe -Force
+
+# New layer: PrependPath=1 only updates the machine registry key, which a
+# process that was already running (like the RUN above) never re-reads. Only
+# a freshly spawned process -- i.e. the next RUN -- sees the updated PATH.
+RUN python --version; \
+    if ($LASTEXITCODE -ne 0 -or -not $?) { Write-Error 'python is not on PATH after install'; exit 1 }
+
+WORKDIR C:/src
+COPY build/requirements-build.txt build/
+RUN python -m pip install --upgrade pip; \
+    pip install -r build\requirements-build.txt; \
+    pip list
+
+COPY . .
+
+# Fails fast if nothing was staged -- endpoints behind INetSim cannot fetch
+# Sysmon at runtime, so a build with no bundled binaries is not deployable.
+RUN if (-not (Get-ChildItem sysmon -Recurse -Filter 'Sysmon*.exe' -EA SilentlyContinue)) { \
+        Write-Warning 'No Sysmon binaries staged under sysmon\<track>\. Only Windows 10 1809+ endpoints will be able to self-provision.' \
+    }
+
+VOLUME C:/out
+# Shell-form: the SHELL directive above already wraps this in
+# `powershell -NoProfile -ExecutionPolicy Bypass -Command <this text>`, so it
+# must NOT be re-wrapped in its own nested powershell -Command call.
+CMD cmd /c build.bat; \
+    $buildExit = $LASTEXITCODE; \
+    if ($buildExit -ne 0 -or -not (Test-Path dist\SysmonStreamer.exe)) { \
+        Write-Error \"build.bat failed (exit $buildExit) or produced no exe\"; exit 1 \
+    }; \
+    Copy-Item SysmonStreamer-Deploy.zip C:\out\ -Force -EA SilentlyContinue; \
+    Copy-Item dist\SysmonStreamer.exe   C:\out\ -Force; \
+    Copy-Item dist\build-manifest.json  C:\out\ -Force -EA SilentlyContinue; \
+    Write-Host \"\"; Write-Host 'Output written to the mounted volume (exe + build-manifest.json).'

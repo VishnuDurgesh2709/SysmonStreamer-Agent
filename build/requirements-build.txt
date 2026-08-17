@@ -1,0 +1,9 @@
+# Pinned for reproducible builds. These versions still support Python 3.8,
+# which is mandatory if the exe must run on Windows 7 -- Python 3.9's
+# installer refuses to install there and 3.9+ binaries will not launch.
+#
+# If you drop Windows 7 support, any current Python and unpinned versions
+# of these are fine.
+
+pyinstaller==6.10.0
+pywin32==306

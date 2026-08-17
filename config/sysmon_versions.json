@@ -1,0 +1,54 @@
+{
+  "_comment": [
+    "OS -> Sysmon track + config file. Evaluated top to bottom; first match wins.",
+    "'version' is major.minor from RtlGetVersion. 'min_build' is inclusive.",
+    "'config' selects the schema-matched config for that track.",
+    "'expected_missing_eids' is what you KNOWINGLY give up on that track; the",
+    "agent warns but proceeds. Anything dropped beyond this list is unexpected",
+    "and is escalated as an error.",
+    "allow_microsoft_download is true only where the CURRENT Sysmon release is",
+    "supported, because download.sysinternals.com serves only the latest build."
+  ],
+  "policy": [
+    {
+      "match": { "version": "10.0", "min_build": 17763 },
+      "sysmon_track": "15",
+      "config": "sysmonconfig.win10.xml",
+      "allow_microsoft_download": true,
+      "expected_missing_eids": [],
+      "notes": "Windows 10 1809+, Windows 11, Server 2019/2022/2025. Current Sysmon."
+    },
+    {
+      "match": { "version": "10.0", "min_build": 0 },
+      "sysmon_track": "14",
+      "config": "sysmonconfig.win81.xml",
+      "allow_microsoft_download": false,
+      "expected_missing_eids": [],
+      "notes": "Windows 10 pre-1809 and Server 2016. Sysmon 15 requires 1809+."
+    },
+    {
+      "match": { "version": "6.3" },
+      "sysmon_track": "14",
+      "config": "sysmonconfig.win81.xml",
+      "allow_microsoft_download": false,
+      "expected_missing_eids": [],
+      "notes": "Windows 8.1 / Server 2012 R2."
+    },
+    {
+      "match": { "version": "6.2" },
+      "sysmon_track": "14",
+      "config": "sysmonconfig.win81.xml",
+      "allow_microsoft_download": false,
+      "expected_missing_eids": [],
+      "notes": "Windows 8 / Server 2012."
+    },
+    {
+      "match": { "version": "6.1" },
+      "sysmon_track": "12",
+      "config": "sysmonconfig.win7.xml",
+      "allow_microsoft_download": false,
+      "expected_missing_eids": [25, 26],
+      "notes": "Windows 7 / Server 2008 R2 (AISH victim VM). Sysmon 12.02 is the newest build confirmed to install here. Costs EID 25 (needs 13.00) and EID 26 (needs 13.10); accepted because the host model has minimal training support for both. Requires SP1 + KB4474419 for SHA-2 driver signing. If you later source Sysmon 13.x: set track 13, config sysmonconfig.win81.xml, clear expected_missing_eids."
+    }
+  ]
+}

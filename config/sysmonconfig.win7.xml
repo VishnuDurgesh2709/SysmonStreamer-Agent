@@ -1,0 +1,43 @@
+<!--
+  AISH Sysmon config  |  TARGET: Windows 7 / Server 2008 R2  |  Sysmon track 12
+
+  schemaversion 4.40 (Sysmon 12.x). The agent clamps this lower automatically if
+  the binary reports a smaller maximum via `Sysmon64.exe -s`, so a 12.02 that
+  tops out at 4.30 still installs cleanly.
+
+  DEGRADED COVERAGE, BY DESIGN:
+    EID 25 ProcessTampering    unavailable (needs Sysmon 13.00 or later)
+    EID 26 FileDeleteDetected  unavailable (needs Sysmon 13.10 or later)
+
+  Accepted because the host model has minimal training support for these two
+  families. Two consequences to keep in mind:
+
+    1. F_frac_e25 and F_file_n_delete must still occupy their original slots in
+       feature_order. Drop the columns instead of the values and every feature
+       after them shifts position, which fails silently.
+    2. There is NO delete telemetry at all on this host. EID 26 would normally
+       carry the delete signal, and EID 23 is off (it archives a copy of every
+       deleted file, so a ransomware detonation fills the disk). If you need
+       F_file_n_delete populated on Win7, the only route is Sysmon 13.x plus
+       sysmonconfig.win81.xml.
+-->
+<Sysmon schemaversion="4.40">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <EventFiltering>
+    <ProcessCreate onmatch="exclude"/>          <!-- 1  -->
+    <FileCreateTime onmatch="exclude"/>         <!-- 2  -->
+    <NetworkConnect onmatch="exclude"/>         <!-- 3  -->
+    <ProcessTerminate onmatch="exclude"/>       <!-- 5  -->
+    <ImageLoad onmatch="exclude"/>              <!-- 7  -->
+    <CreateRemoteThread onmatch="exclude"/>     <!-- 8  -->
+    <RawAccessRead onmatch="exclude"/>          <!-- 9  -->
+    <ProcessAccess onmatch="exclude"/>          <!-- 10 -->
+    <FileCreate onmatch="exclude"/>             <!-- 11 -->
+    <RegistryEvent onmatch="exclude"/>          <!-- 12/13/14 -->
+    <FileCreateStreamHash onmatch="exclude"/>   <!-- 15 -->
+    <PipeEvent onmatch="exclude"/>              <!-- 17/18 -->
+    <DnsQuery onmatch="exclude"/>               <!-- 22 -->
+    <!-- 25 ProcessTampering   : not supported by Sysmon 12 -->
+    <!-- 26 FileDeleteDetected : not supported by Sysmon 12 -->
+  </EventFiltering>
+</Sysmon>

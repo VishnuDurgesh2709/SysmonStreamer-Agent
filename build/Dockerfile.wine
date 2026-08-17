@@ -1,0 +1,82 @@
+# =============================================================================
+#  Route C -- Wine cross-build (Linux host)
+#
+#    docker build -f build/Dockerfile.wine -t sysmonstreamer-wine .
+#    docker run --rm -v "$PWD/dist:/out" sysmonstreamer-wine
+#
+#  DO NOT SHIP A BINARY FROM THIS ROUTE. Tested, not a guess:
+#  --------------------------------------------------------------------------
+#  tobix/pywine:3.8 is a 32-bit-only Wine prefix (WINEARCH=win32) with 32-bit
+#  Python installed at C:\Python38-32. There is no 64-bit tag for this image.
+#  A real build was run through this Dockerfile and the resulting exe is
+#  PE32 / IMAGE_FILE_MACHINE_I386 (confirmed with a raw PE header read) --
+#  NOT the PE32+ x86-64 binary this project requires. This is a hard failure
+#  of the acceptance criteria, not the pywin32-DLL risk this comment used to
+#  warn about (that risk turned out NOT to materialize -- pywin32_system32\
+#  pywintypes38.dll, win32\win32api.pyd and win32\win32evtlog.pyd all bundle
+#  correctly; verified by listing the built exe's actual PyInstaller archive
+#  TOC, not by assuming).
+#
+#  A genuine 64-bit alternative was attempted: WINEARCH=win64 with the
+#  official Python 3.8.10 amd64 installer. `wine wineboot --init` crashed
+#  immediately (`anon_mmap_fixed` assertion in ntdll) before Wine finished
+#  initializing -- both with default and unconfined seccomp. Win64 Wine
+#  prefixes are known to be more fragile than win32 ones for exactly this
+#  class of large fixed-address reservation; that is plausibly why no public
+#  pywine-style image ships one. This was tested under QEMU amd64 emulation
+#  (Apple Silicon host); it might behave differently on native amd64 Linux,
+#  but building a bespoke, unsupported 64-bit Wine+Python pipeline with no
+#  vendor image behind it is not something to hand a customer regardless.
+#
+#  USE THIS ROUTE ONLY for fast local iteration on non-architecture-sensitive
+#  agent logic (config selection, arg parsing, policy code) on a Linux dev
+#  box. build/verify_build.py runs with --allow-32bit here and will loudly
+#  warn on every build. For the actual deliverable, use Route A (GitHub
+#  Actions) or Route B (Windows container).
+# =============================================================================
+
+FROM tobix/pywine:3.8
+
+# tobix/pywine ships Wine with a Windows Python already installed under
+# /wine/drive_c/Python*. Verify what we actually got rather than assuming.
+RUN wine python --version && wine python -c "import sys; print(sys.platform)"
+
+WORKDIR /src
+COPY build/requirements-build.txt build/
+RUN wine python -m pip install --upgrade pip && \
+    wine python -m pip install -r build/requirements-build.txt && \
+    wine python -m pip list
+
+# Prove pywin32 actually imports under Wine before wasting a build on it.
+RUN wine python -c "import win32evtlog, win32api; print('pywin32 import OK under Wine')" \
+    || (echo ""; \
+        echo "*** pywin32 does not import under Wine in this image."; \
+        echo "*** This route cannot build a working agent. Use Route A or B."; \
+        exit 1)
+
+COPY . .
+
+CMD set -e; \
+    echo "Building with Wine (see the caveats at the top of this Dockerfile)"; \
+    wine python -m PyInstaller \
+        --onefile --name SysmonStreamer --uac-admin --console --clean --noconfirm \
+        --paths agent \
+        --hidden-import win32evtlog --hidden-import win32evtlogutil \
+        --hidden-import setup_ui --hidden-import sysmon_policy \
+        --add-data "config/agent.json;." \
+        --add-data "config/sysmon_versions.json;." \
+        --add-data "config/sysmonconfig.win7.xml;." \
+        --add-data "config/sysmonconfig.win81.xml;." \
+        --add-data "config/sysmonconfig.win10.xml;." \
+        $(for t in 12 13 14 15; do \
+            [ -f "sysmon/$t/Sysmon64.exe" ] && printf -- "--add-data sysmon/$t;sysmon/$t "; \
+          done) \
+        $([ -f certs/ca.crt ] && echo "--add-data certs/ca.crt;.") \
+        agent/agent.py; \
+    test -f dist/SysmonStreamer.exe || { echo "build produced no exe"; exit 1; }; \
+    wine python build/verify_build.py dist/SysmonStreamer.exe --allow-32bit \
+        --manifest-out dist/build-manifest.json; \
+    cp dist/SysmonStreamer.exe dist/build-manifest.json /out/; \
+    cp Install.bat Uninstall.bat /out/ 2>/dev/null || true; \
+    echo ""; \
+    echo "REMINDER: Wine-built, PE32 32-bit. NOT SHIPPABLE. Use Route A/B for the real build."
